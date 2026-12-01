@@ -163,6 +163,11 @@ Sub RunDRT()
     ' --- 2. Execute KK-Filter (Kramers-Kronig) ---
     Dim wk As Variant
     wk = PerformKKFit(nPoints, freq, zReal, zImag)
+    If IsEmpty(wk) Then
+        Application.StatusBar = False
+        MsgBox "KK-Consistency Fit failed (singular matrix or invalid data).", vbCritical
+        Exit Sub
+    End If
     
     nValid = 0
     ws.Cells(1, 6).Value = "KK_Res(%)"
@@ -538,13 +543,15 @@ End Sub
 ' of Electrochemical Impedance Spectroscopy (EIS) data.
 '
 ' LOGIC & MATHEMATICAL APPROACH:
-' 1. Kernel Matrix (Ak): Constructs a matrix based on the Real part of the Debye
-'    transfer function: 1 / (1 + (omega * tau)^2).
+' 1. Kernel Matrix (Ak): Constructs an n x (n + 1) matrix with columns 1..n based on
+'    the Real part of the Debye transfer function: 1 / (1 + (omega * tau)^2), and
+'    column n + 1 set to 1 for the constant series resistance (R_inf) offset.
 ' 2. Target Vector (Bk): Uses the measured Real Impedance (zR) as the target.
 ' 3. Solving (Least Squares): Solves the linear system using the Normal Equation:
-'    x = (A^T * A + lambda*I)^-1 * (A^T * b).
-' 4. Regularization: Adds a small Ridge (Tikhonov) term (1E-06) to the diagonal
-'    of the A^T * A matrix to ensure numerical stability during inversion.
+'    x = (A^T * A + D)^-1 * (A^T * b).
+' 4. Regularization: Adds a small Ridge (Tikhonov) term (1E-06) to the diagonal of
+'    the n Debye elements (1..n), and only a minimal stabilization term (1E-11) to
+'    the R_inf diagonal element (n + 1) to prevent singularity without bias.
 '
 ' INPUTS:
 ' - n: Number of frequency points.
@@ -553,14 +560,15 @@ End Sub
 ' - zI(): Array of measured Imaginary Impedance (used for cross-validation).
 '
 ' RETURNS:
-' - A Variant array containing the calculated fitting weights (amplitudes).
+' - An (n + 1) x 1 Variant array containing the n Debye fitting weights (1..n)
+'   and the R_inf offset (n + 1), or Empty if matrix inversion fails.
 ' ======================================================================================
 
 Function PerformKKFit(n As Long, f() As Double, zR() As Double, zI() As Double) As Variant
     Dim i As Long, j As Long, Ak() As Double, Bk() As Double
     Dim PI As Double: PI = 3.14159265358979
     
-    ReDim Ak(1 To n, 1 To n), Bk(1 To n, 1 To 1)
+    ReDim Ak(1 To n, 1 To n + 1), Bk(1 To n, 1 To 1)
     
     ' --- 1. Construct the Kernel Matrix for KK-Fit ---
     For i = 1 To n
@@ -582,6 +590,8 @@ Function PerformKKFit(n As Long, f() As Double, zR() As Double, zI() As Double) 
             ' Debye element kernel for the real part: 1 / (1 + (omega * tau)^2)
             Ak(i, j) = 1 / (1 + (omega_i * tau_j) ^ 2)
         Next j
+        ' Final column: R_infinity constant offset component
+        Ak(i, n + 1) = 1#
     Next i
     
     ' --- 2. Solve the Linear System (Normal Equation: A^T * A * x = A^T * b) ---
@@ -591,6 +601,8 @@ Function PerformKKFit(n As Long, f() As Double, zR() As Double, zI() As Double) 
     For i = 1 To n
         AtA(i, i) = AtA(i, i) + 1E-06
     Next i
+    ' Add minimal stabilization only for R_infinity (no regularization bias)
+    AtA(n + 1, n + 1) = AtA(n + 1, n + 1) + 1E-11
     
     On Error Resume Next
     ' Calculate fitting weights x = (A^T * A)^-1 * (A^T * b)

@@ -102,6 +102,11 @@ Sub RunDRT()
     ' --- 2. KKフィルタ実行 ---
     Dim wk As Variant
     wk = PerformKKFit(nPoints, freq, zReal, zImag)
+    If IsEmpty(wk) Then
+        Application.StatusBar = False
+        MsgBox "KK適合度計算に失敗しました（特異行列または無効なデータ）。", vbCritical
+        Exit Sub
+    End If
     
     nValid = 0
     ws.Cells(1, 6).Value = "KK_Res(%)"
@@ -388,11 +393,11 @@ Sub WriteSpectralResultShifted(ws, k, lam, expo, A, x, b, nV, nT, tG, msg As Str
     ws.Cells(nT + 2, 15 + k).Value = x(nT + 1, 1)
 End Sub
 
-' KK適合度計算
+' KK適合度計算 (R_inf 定数オフセット列付き)
 Function PerformKKFit(n As Long, f() As Double, zR() As Double, zI() As Double) As Variant
     Dim i As Long, j As Long, Ak() As Double, Bk() As Double
     Dim PI As Double: PI = 3.14159265358979
-    ReDim Ak(1 To n, 1 To n), Bk(1 To n, 1 To 1)
+    ReDim Ak(1 To n, 1 To n + 1), Bk(1 To n, 1 To 1)
     For i = 1 To n
         Bk(i, 1) = zR(i)
         For j = 1 To n
@@ -406,14 +411,21 @@ Function PerformKKFit(n As Long, f() As Double, zR() As Double, zI() As Double) 
             Dim ta As Double: ta = 1 / (2 * PI * f_j)
             Ak(i, j) = 1 / (1 + (om * ta) ^ 2)
         Next j
+        ' 最終列: R_inf 定数オフセット成分
+        Ak(i, n + 1) = 1#
     Next i
     Dim AtA As Variant: AtA = Application.WorksheetFunction.MMult(Application.WorksheetFunction.Transpose(Ak), Ak)
     For i = 1 To n
         AtA(i, i) = AtA(i, i) + 1E-06
     Next i
+    ' R_inf 要素は正則化バイアスを避け最小安定化項のみ付与
+    AtA(n + 1, n + 1) = AtA(n + 1, n + 1) + 1E-11
     On Error Resume Next
     PerformKKFit = Application.WorksheetFunction.MMult(Application.WorksheetFunction.MInverse(AtA), _
                   Application.WorksheetFunction.MMult(Application.WorksheetFunction.Transpose(Ak), Bk))
+    If Err.Number <> 0 Then
+        PerformKKFit = Empty
+    End If
     On Error GoTo 0
 End Function
 
